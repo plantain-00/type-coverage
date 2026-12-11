@@ -13,6 +13,10 @@ interface Node {
   forEachChild(visit: (node: Node) => void): void
   getStart(sourceFile: SourceFile): number
   getText(sourceFile: SourceFile): string
+  // Present on AsExpression, TypeAssertion and NonNullExpression
+  expression?: Node
+  // Present on AsExpression and TypeAssertion
+  type?: Node
 }
 
 interface SourceFile extends Node {
@@ -20,9 +24,21 @@ interface SourceFile extends Node {
   getLineAndCharacterOfPosition(position: number): { line: number, character: number }
 }
 
-interface Type {
+interface Symbol {
+  escapedName: string
   flags: number
+  getMembers(): ReadonlyMap<string, Symbol>
+}
+
+interface Type {
+  id: number
+  flags: number
+  objectFlags: number
   intrinsicName?: string
+  getSymbol(): Symbol | undefined
+  getProperties(): readonly unknown[]
+  getCallSignatures(): readonly unknown[]
+  getConstructSignatures(): readonly unknown[]
 }
 
 interface Project {
@@ -32,23 +48,29 @@ interface Project {
   }
   checker: {
     getTypeAtLocation(nodes: readonly Node[]): Type[]
+    getTypeArguments(type: Type): readonly Type[]
+    getSymbolAtLocation: { gen(node: Node): unknown }
     getContextualType: { gen(node: Node): unknown }
+    getTypeFromTypeNode: { gen(node: Node): unknown }
+    isTypeAssignableTo: { gen(source: Type, target: Type): unknown }
   }
 }
 
 interface Api {
   createSnapshot(params: { openProjects: string[] }): { getConfiguredProject(configFileName: string): Project | undefined }
-  batch(...requests: unknown[]): (Type | undefined)[]
+  batch(...requests: unknown[]): unknown[]
   close(): void
 }
 
 interface SyncModule {
   API: new (options: { cwd: string }) => Api
-  TypeFlags: { Any: number }
+  TypeFlags: { Any: number, Object: number }
+  ObjectFlags: { Anonymous: number, Reference: number }
+  SymbolFlags: { Transient: number, TypeLiteral: number, Interface: number }
 }
 
 interface AstModule {
-  SyntaxKind: Record<'Identifier' | 'PrivateIdentifier' | 'ThisKeyword' | 'LabeledStatement' | 'BreakStatement' | 'ContinueStatement' | 'JsxExpression' | 'JsxText', number>
+  SyntaxKind: Record<'Identifier' | 'PrivateIdentifier' | 'ThisKeyword' | 'LabeledStatement' | 'BreakStatement' | 'ContinueStatement' | 'JsxExpression' | 'JsxText' | 'AsExpression' | 'TypeAssertionExpression' | 'NonNullExpression' | 'AnyKeyword' | 'UnknownKeyword' | 'TypeReference', number>
   NodeFlags: { Reparsed: number }
 }
 
@@ -59,7 +81,9 @@ interface ScannerModule {
   forEachTrailingCommentRange: ForEachCommentRange
 }
 
-const unsupportedOptions = ['strict', 'enableCache', 'ignoreCatch', 'ignoreUnreadAnys', 'reportSemanticError', 'reportUnusedIgnore', 'oldProgram', 'processAny', 'debug'] as const
+const unsupportedOptions = ['enableCache', 'ignoreCatch', 'ignoreUnreadAnys', 'reportSemanticError', 'oldProgram', 'processAny', 'debug'] as const
+
+const unusedIgnoreText = 'Unused ignore line directive(no problems reported on that line)'
 
 export function lintWithTypeScript7(project: string, lintOptions: LintOptions) {
   const unsupported = unsupportedOptions.filter((name) => lintOptions[name])
@@ -69,10 +93,34 @@ For these options, give type-coverage TypeScript 6. With npm, add this to packag
   "overrides": { "type-coverage-core": { "typescript": "npm:@typescript/typescript6@^6" } }
 TypeScript 7 support: https://github.com/plantain-00/type-coverage/issues/147`)
   }
-  const { sync: { API, TypeFlags }, ast: { SyntaxKind, NodeFlags }, scanner } = loadTypeScript7Api()
+  const { sync: { API, TypeFlags, ObjectFlags, SymbolFlags }, ast: { SyntaxKind, NodeFlags }, scanner } = loadTypeScript7Api()
+  const { strict } = lintOptions
   const countedKinds = new Set([SyntaxKind.Identifier, SyntaxKind.PrivateIdentifier, SyntaxKind.ThisKeyword])
   const labelParentKinds = new Set([SyntaxKind.LabeledStatement, SyntaxKind.BreakStatement, SyntaxKind.ContinueStatement])
   const isAny = (type: Type | undefined) => type?.flags === TypeFlags.Any && type.intrinsicName === 'any'
+  // In strict mode `Object` and `{}` count as untyped too, and `any` can hide in type arguments such as Promise<any>
+  const objectOrEmptyTypes = new Map<number, boolean>()
+  const isObjectOrEmptyType = (type: Type) => {
+    let result = objectOrEmptyTypes.get(type.id)
+    if (result === undefined) {
+      const symbol = type.flags === TypeFlags.Object ? type.getSymbol() : undefined
+      result = !!symbol && (
+        (!lintOptions.ignoreObject && symbol.escapedName === 'Object') ||
+        (
+          !lintOptions.ignoreEmptyType &&
+          // TypeScript 7 sets extra internal bits on `{}`, so the Anonymous bit is tested alone
+          (type.objectFlags & ObjectFlags.Anonymous) !== 0 &&
+          symbol.flags === (SymbolFlags.Transient | SymbolFlags.TypeLiteral) &&
+          type.getProperties().length === 0 &&
+          type.getCallSignatures().length === 0 &&
+          type.getConstructSignatures().length === 0 &&
+          symbol.getMembers().size === 0
+        )
+      )
+      objectOrEmptyTypes.set(type.id, result)
+    }
+    return result
+  }
   const ignoreFileGlobs = typeof lintOptions.ignoreFiles === 'string' ? [lintOptions.ignoreFiles] : lintOptions.ignoreFiles
   const tsconfig = path.resolve(getTsConfigFilePath(project).configFilePath)
 
@@ -83,6 +131,27 @@ TypeScript 7 support: https://github.com/plantain-00/type-coverage/issues/147`)
       throw new Error(`TypeScript found no project for ${tsconfig}`)
     }
     const { program, checker } = tsProject
+    const nested = !!strict && !lintOptions.ignoreNested
+    const isAnyOrInTypeArguments = (type: Type, anyCanBeInTypeArguments: boolean, seen = new Set<number>()): boolean => {
+      if (seen.has(type.id)) {
+        return false
+      }
+      seen.add(type.id)
+      if (isAny(type)) {
+        return true
+      }
+      if (type.flags === TypeFlags.Any) {
+        return false
+      }
+      if (isObjectOrEmptyType(type)) {
+        return true
+      }
+      if (anyCanBeInTypeArguments && type.flags === TypeFlags.Object && type.objectFlags & ObjectFlags.Reference) {
+        return checker.getTypeArguments(type).some((typeArgument) => isAnyOrInTypeArguments(typeArgument, anyCanBeInTypeArguments, seen))
+      }
+      return false
+    }
+    const isUntyped = (type: Type | undefined, anyCanBeInTypeArguments: boolean) => type !== undefined && (strict ? isAnyOrInTypeArguments(type, anyCanBeInTypeArguments) : isAny(type))
 
     let correctCount = 0
     let totalCount = 0
@@ -111,43 +180,163 @@ TypeScript 7 support: https://github.com/plantain-00/type-coverage/issues/147`)
       }
 
       const nodes: Node[] = []
+      const assertions: { node: Node, kind: FileAnyInfoKind, order: number, expression: Node | undefined, asserted: Node | undefined }[] = []
+      // Nodes are numbered in visit order so that findings come out in the same order as the TypeScript 6 walk
+      const nodeOrders: number[] = []
+      let order = 0
       const visit = (node: Node) => {
         if (node.flags & NodeFlags.Reparsed) {
           return
         }
+        order++
+        if (strict) {
+          const kind = assertionKind(node.kind)
+          if (kind !== undefined && !ignoredAssertionKind(kind)) {
+            assertions.push({ node, kind, order, expression: node.expression, asserted: node.type })
+          }
+        }
         if (countedKinds.has(node.kind) && !(node.parent && labelParentKinds.has(node.parent.kind))) {
           nodes.push(node)
+          nodeOrders.push(order)
         }
         node.forEachChild(visit)
       }
+      const assertionKind = (nodeKind: number) => {
+        if (nodeKind === SyntaxKind.AsExpression) {
+          return FileAnyInfoKind.unsafeAs
+        }
+        if (nodeKind === SyntaxKind.TypeAssertionExpression) {
+          return FileAnyInfoKind.unsafeTypeAssertion
+        }
+        if (nodeKind === SyntaxKind.NonNullExpression) {
+          return FileAnyInfoKind.unsafeNonNull
+        }
+        return undefined
+      }
+      const ignoredAssertionKind = (kind: FileAnyInfoKind) =>
+        (kind === FileAnyInfoKind.unsafeAs && lintOptions.ignoreAsAssertion) ||
+        (kind === FileAnyInfoKind.unsafeTypeAssertion && lintOptions.ignoreTypeAssertion) ||
+        (kind === FileAnyInfoKind.unsafeNonNull && lintOptions.ignoreNonNullAssertion)
       sourceFile.forEachChild(visit)
 
       const ignoreLines = sourceFile.text.includes('type-coverage:ignore')
         ? collectIgnoreLines(sourceFile, scanner, SyntaxKind)
         : undefined
-      // A contextual type can only rescue a node whose own type is any, so only those nodes need a second request
-      const types = checker.getTypeAtLocation(nodes)
-      const candidates = nodes.filter((_, index) => isAny(types[index]))
-      const contextualTypes = api.batch(...candidates.map((node) => checker.getContextualType.gen(node)))
-      let fileCorrectCount = nodes.length - candidates.length
-      candidates.forEach((node, index) => {
-        const contextualType = contextualTypes[index]
-        if (contextualType && !isAny(contextualType)) {
-          fileCorrectCount++
-          return
-        }
+      const usedIgnoreLines = new Set<number>()
+      const found: { order: number, info: AnyInfo }[] = []
+      // A line directive hides a finding. It does not count as covered or uncovered
+      const isIgnored = (node: Node) => {
         const { line, character } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile))
         if (ignoreLines?.has(line)) {
+          usedIgnoreLines.add(line)
+          return undefined
+        }
+        return { line, character }
+      }
+      let fileCorrectCount = 0
+      let fileTotalCount = nodes.length
+
+      // A contextual type can only rescue a node whose own type is untyped, so only those nodes need a second request
+      const types = checker.getTypeAtLocation(nodes)
+      // TypeScript 6 gives the name in `foo: Object` the type of the Object interface. TypeScript 7 gives it the error type,
+      // so such names are resolved through their symbol
+      const objectNames = new Set<Node>()
+      if (strict && !lintOptions.ignoreObject) {
+        const unresolved = nodes.filter((node, index) => types[index]?.intrinsicName === 'error' && node.parent?.kind === SyntaxKind.TypeReference)
+        const symbols = api.batch(...unresolved.map((node) => checker.getSymbolAtLocation.gen(node))) as (Symbol | undefined)[]
+        unresolved.forEach((node, index) => {
+          const symbol = symbols[index]
+          if (symbol && symbol.escapedName === 'Object' && symbol.flags & SymbolFlags.Interface) {
+            objectNames.add(node)
+          }
+        })
+      }
+      const candidates: { node: Node, type: Type, order: number }[] = []
+      nodes.forEach((node, index) => {
+        const type = types[index]
+        const nodeOrder = nodeOrders[index]
+        if (type && nodeOrder !== undefined && (objectNames.has(node) || isUntyped(type, nested))) {
+          candidates.push({ node, type, order: nodeOrder })
+        }
+      })
+      fileCorrectCount += nodes.length - candidates.length
+      const contextualTypes = api.batch(...candidates.map(({ node }) => checker.getContextualType.gen(node))) as (Type | undefined)[]
+      candidates.forEach(({ node, type, order: nodeOrder }, index) => {
+        const contextualType = contextualTypes[index]
+        if (contextualType && !isUntyped(contextualType, nested)) {
           fileCorrectCount++
           return
         }
-        anys.push({ file, line, character, text: node.getText(sourceFile), kind: FileAnyInfoKind.any })
+        const position = isIgnored(node)
+        if (!position) {
+          fileCorrectCount++
+          return
+        }
+        const kind = (!objectNames.has(node) && !isUntyped(type, false)) || (contextualType && !isUntyped(contextualType, false))
+          ? FileAnyInfoKind.containsAny
+          : FileAnyInfoKind.any
+        found.push({ order: nodeOrder, info: { file, ...position, text: node.getText(sourceFile), kind } })
       })
 
+      if (assertions.length > 0) {
+        // `foo as any` and `<any>foo` are always unsafe. `foo as const`, `foo as unknown` and assertions that TypeScript
+        // can prove safe because the expression is assignable to the asserted type are not reported
+        const unsafe = new Set(assertions)
+        const comparable: { assertion: typeof assertions[number], expression: Node, asserted: Node }[] = []
+        for (const assertion of assertions) {
+          const { expression, asserted } = assertion
+          if (!expression || !asserted || asserted.kind === SyntaxKind.AnyKeyword) {
+            continue
+          }
+          if (
+            asserted.kind === SyntaxKind.UnknownKeyword ||
+            (asserted.kind === SyntaxKind.TypeReference && asserted.getText(sourceFile) === 'const')
+          ) {
+            unsafe.delete(assertion)
+          } else {
+            comparable.push({ assertion, expression, asserted })
+          }
+        }
+        if (comparable.length > 0) {
+          const sources = checker.getTypeAtLocation(comparable.map(({ expression }) => expression))
+          const targets = api.batch(...comparable.map(({ asserted }) => checker.getTypeFromTypeNode.gen(asserted))) as Type[]
+          const assignable = api.batch(...comparable.map((_, index) => {
+            const source = sources[index]
+            const target = targets[index]
+            return source && target ? checker.isTypeAssignableTo.gen(source, target) : undefined
+          }))
+          comparable.forEach(({ assertion }, index) => {
+            if (assignable[index]) {
+              unsafe.delete(assertion)
+            }
+          })
+        }
+        for (const assertion of unsafe) {
+          const position = isIgnored(assertion.node)
+          if (position) {
+            fileTotalCount++
+            found.push({ order: assertion.order, info: { file, ...position, text: assertion.node.getText(sourceFile), kind: assertion.kind } })
+          }
+        }
+      }
+
+      // Like the TypeScript 6 engine, unused directives are listed ahead of the findings of the same file
+      if (ignoreLines && lintOptions.reportUnusedIgnore !== false && (lintOptions.reportUnusedIgnore || strict)) {
+        for (const line of ignoreLines) {
+          if (!usedIgnoreLines.has(line)) {
+            fileTotalCount++
+            anys.push({ file, line, character: 0, text: unusedIgnoreText, kind: FileAnyInfoKind.unusedIgnore })
+          }
+        }
+      }
+
+      found.sort((a, b) => a.order - b.order)
+      anys.push(...found.map(({ info }) => info))
+
       correctCount += fileCorrectCount
-      totalCount += nodes.length
+      totalCount += fileTotalCount
       if (lintOptions.fileCounts) {
-        fileCounts.set(file, { correctCount: fileCorrectCount, totalCount: nodes.length })
+        fileCounts.set(file, { correctCount: fileCorrectCount, totalCount: fileTotalCount })
       }
     }
     return { correctCount, totalCount, anys, program: undefined, fileCounts }
