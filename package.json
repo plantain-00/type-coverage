@@ -20,6 +20,7 @@
     "tsx": "3.12.10",
     "typescript": "6.0.3",
     "typescript-eslint": "8.11.0",
+    "typescript7": "npm:typescript@7.1.1-rc",
     "vscode": "1.1.37"
   },
   "scripts": {
