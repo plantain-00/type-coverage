@@ -1,5 +1,10 @@
 # Change Log
 
+## [2.31.3](https://github.com/plantain-00/type-coverage/compare/v2.31.2...v2.31.3) (2026-12-12)
+  
+* fix: ci failure ([84bbc58](https://github.com/plantain-00/type-coverage/commit/84bbc589aa712331fd26c3772bc05e8268739833))
+* feat: support strict mode on the TypeScript 7.1 engine ([e79f277](https://github.com/plantain-00/type-coverage/commit/e79f27796882dc9b1f1cbc9f19adbaec30bc277a))
+
 ## [2.31.2](https://github.com/plantain-00/type-coverage/compare/v2.31.1...v2.31.2) (2026-11-05)
   
 * fix(cli): fail loudly when no files are measured instead of reporting 0 / 0 ([d50e137](https://github.com/plantain-00/type-coverage/commit/d50e1370703093df1862966ba35a6c49194ab936))
