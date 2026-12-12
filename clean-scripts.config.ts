@@ -10,7 +10,7 @@ export default {
       name: d.name,
       script: [
         `rimraf ${d.path}/dist/`,
-        `tsc -p ${d.path}/src/`,
+        `./node_modules/typescript/bin/tsc -p ${d.path}/src/`,
       ],
       dependencies: d.dependencies
     }))),
