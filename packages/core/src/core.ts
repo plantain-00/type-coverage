@@ -27,6 +27,9 @@ export async function lint(project: string, options?: Partial<LintOptions>) {
   if (major > 7 || (major === 7 && minor >= 1)) {
     return lintWithTypeScript7(project, lintOptions)
   }
+  if (lintOptions.runExternalCode) {
+    throw new Error('runExternalCode runs TypeScript content mappers, which need TypeScript 7.1 or later')
+  }
   assertCompilerApi()
   const { rootNames, compilerOptions } = await getProjectRootNamesAndCompilerOptions(project)
 
@@ -235,6 +238,7 @@ const defaultLintOptions: LintOptions = {
   ignoreEmptyType: false,
   reportSemanticError: false,
   reportUnusedIgnore: false,
+  runExternalCode: false,
 }
 
 function assertCompilerApi() {

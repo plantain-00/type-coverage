@@ -74,6 +74,7 @@ function printHelp() {
 --not-only-in-cwd           boolean?  include results outside current working directory
 --json-output               boolean?  output results as JSON
 --report-unused-ignore      boolean?  report unused ignore line directives
+--run-external-code         boolean?  run the content mappers the tsconfig declares (TypeScript 7.1 or later)
   `)
 }
 
@@ -117,6 +118,7 @@ interface CliArgs extends BaseArgs {
   ['cache-directory']: string
   ['not-only-in-cwd']: boolean
   ['json-output']: boolean
+  ['run-external-code']: boolean
 }
 
 interface PkgArgs extends BaseArgs {
@@ -141,6 +143,7 @@ interface PkgArgs extends BaseArgs {
   cacheDirectory: string
   notOnlyInCWD: boolean
   jsonOutput: boolean
+  runExternalCode: boolean
 }
 
 interface PackageJson {
@@ -188,7 +191,8 @@ async function executeCommandLine() {
     reportSemanticError,
     reportUnusedIgnore,
     cacheDirectory,
-    notOnlyInCWD
+    notOnlyInCWD,
+    runExternalCode
   } = await getTarget(argv);
 
   const { correctCount, totalCount, anys } = await lint(project, {
@@ -208,6 +212,7 @@ async function executeCommandLine() {
       reportUnusedIgnore,
       cacheDirectory,
       notOnlyInCWD,
+      runExternalCode,
       files: argv['--'].length > 0 ? argv['--'] : undefined,
   });
 
@@ -319,6 +324,7 @@ async function getTarget(argv: CliArgs) {
     const reportUnusedIgnore = getArgOrCfgVal(['report-unused-ignore', 'reportUnusedIgnore'])
     const cacheDirectory = getArgOrCfgVal(['cache-directory', 'cacheDirectory'])
     const notOnlyInCWD = getArgOrCfgVal(['not-only-in-cwd', 'notOnlyInCWD'])
+    const runExternalCode = getArgOrCfgVal(['run-external-code', 'runExternalCode'])
 
     return {
       atLeast,
@@ -345,7 +351,8 @@ async function getTarget(argv: CliArgs) {
       reportSemanticError,
       reportUnusedIgnore,
       cacheDirectory,
-      notOnlyInCWD
+      notOnlyInCWD,
+      runExternalCode
     };
 }
 
