@@ -49,6 +49,7 @@ export interface LintOptions extends CommonOptions {
   reportUnusedIgnore: boolean
   cacheDirectory?: string
   notOnlyInCWD?: boolean
+  runExternalCode?: boolean
 }
 
 interface CommonOptions {

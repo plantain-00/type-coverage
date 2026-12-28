@@ -60,6 +60,7 @@ name | type | description
 `--not-only-in-cwd` | boolean? | include results outside current working directory(Added in `v2.26`)
 `--json-output` | boolean? | output results as JSON(Added in `v2.27`)
 `--report-unused-ignore` | boolean? | report unused [ignore line](#ignore-line) directives, enabled if `--strict`(Added in `v2.28`)
+`--run-external-code` | boolean? | run the [content mappers](#content-mappers) the tsconfig declares, TypeScript 7.1 or later(Added in `v2.32`)
 
 ### strict mode
 
@@ -72,6 +73,12 @@ Object type(like `foo: Object`) and empty type(like `foo: {}`) will be considere
 Strict mode enables [`--report-unused-ignore`](#ignore-line) by default.
 
 Also, future minor release may introduce stricter type check in this mode, which may lower the type coverage rate
+
+### content mappers
+
+TypeScript 7.1 can type imports of other file types, such as `.module.css`, `.mdx` or `.svelte`, through content mappers declared under `contentMappers` in tsconfig. A content mapper is a program named in the tsconfig, so TypeScript runs it only when asked, like `tsc --runExternalCode`.
+
+Pass `--run-external-code`, or set `"runExternalCode": true` in `package.json`, to run them for a project you trust. When the tsconfig declares content mappers and this is not set, type-coverage stops with an error instead of counting the imports they handle. The mapped files themselves are not counted, because their text is generated.(Added in `v2.32`)
 
 ### enable cache
 
@@ -132,6 +139,7 @@ This tool will ignore the files, eg: `--ignore-files "demo1/*.ts" --ignore-files
     "notOnlyInCWD": true, // same as --not-only-in-cwd (Added in `v2.26`)
     "jsonOutput": true, // same as --json-output (Added in `v2.27`)
     "reportUnusedIgnore": true, // same as --report-unused-ignore (Added in `v2.28`)
+    "runExternalCode": true, // same as --run-external-code (Added in `v2.32`)
   },
 ```
 
@@ -224,6 +232,7 @@ export interface LintOptions {
   cacheDirectory: string // Added in v2.24
   notOnlyInCWD?: boolean, // Added in v2.26
   reportUnusedIgnore: boolean, // Added in v2.28
+  runExternalCode?: boolean, // Added in v2.32
 }
 
 export interface FileTypeCheckResult {

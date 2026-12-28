@@ -21,6 +21,8 @@ interface Node {
 
 interface SourceFile extends Node {
   text: string
+  // Set when a content mapper produced the file, whose text is then generated TypeScript
+  contentMapper?: string
   getLineAndCharacterOfPosition(position: number): { line: number, character: number }
 }
 
@@ -43,6 +45,7 @@ interface Type {
 
 interface Project {
   program: {
+    getProgramDiagnostics(): readonly { code: number }[]
     getSourceFileNames(): readonly string[]
     getSourceFile(fileName: string): SourceFile | undefined
   }
@@ -63,7 +66,7 @@ interface Api {
 }
 
 interface SyncModule {
-  API: new (options: { cwd: string }) => Api
+  API: new (options: { cwd: string, runExternalCode?: boolean }) => Api
   TypeFlags: { Any: number, Object: number }
   ObjectFlags: { Anonymous: number, Reference: number }
   SymbolFlags: { Transient: number, TypeLiteral: number, Interface: number }
@@ -124,13 +127,19 @@ TypeScript 7 support: https://github.com/plantain-00/type-coverage/issues/147`)
   const ignoreFileGlobs = typeof lintOptions.ignoreFiles === 'string' ? [lintOptions.ignoreFiles] : lintOptions.ignoreFiles
   const tsconfig = path.resolve(getTsConfigFilePath(project).configFilePath)
 
-  const api = new API({ cwd: path.dirname(tsconfig) })
+  const api = new API({ cwd: path.dirname(tsconfig), runExternalCode: lintOptions.runExternalCode })
   try {
     const tsProject = api.createSnapshot({ openProjects: [tsconfig] }).getConfiguredProject(tsconfig)
     if (!tsProject) {
       throw new Error(`TypeScript found no project for ${tsconfig}`)
     }
     const { program, checker } = tsProject
+    // TS18068: the tsconfig declares content mappers, but they may only run with runExternalCode
+    if (program.getProgramDiagnostics().some((diagnostic) => diagnostic.code === 18068)) {
+      throw new Error(`${tsconfig} uses content mappers. Imports they handle cannot be typed until they run.
+Content mappers are programs named in the tsconfig, so they run only on request: pass --run-external-code,
+or set "runExternalCode": true under "typeCoverage" in package.json, for a project you trust.`)
+    }
     const nested = !!strict && !lintOptions.ignoreNested
     const isAnyOrInTypeArguments = (type: Type, anyCanBeInTypeArguments: boolean, seen = new Set<number>()): boolean => {
       if (seen.has(type.id)) {
@@ -175,7 +184,8 @@ TypeScript 7 support: https://github.com/plantain-00/type-coverage/issues/147`)
         continue
       }
       const sourceFile = program.getSourceFile(fileName)
-      if (!sourceFile) {
+      // A mapped file's text is generated TypeScript, so positions in it do not match the file the user wrote
+      if (!sourceFile || sourceFile.contentMapper) {
         continue
       }
 
