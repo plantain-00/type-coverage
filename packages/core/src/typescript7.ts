@@ -17,6 +17,8 @@ interface Node {
   expression?: Node
   // Present on AsExpression and TypeAssertion
   type?: Node
+  // Present on CatchClause, except for `catch {}`
+  variableDeclaration?: Node
 }
 
 interface SourceFile extends Node {
@@ -73,7 +75,7 @@ interface SyncModule {
 }
 
 interface AstModule {
-  SyntaxKind: Record<'Identifier' | 'PrivateIdentifier' | 'ThisKeyword' | 'LabeledStatement' | 'BreakStatement' | 'ContinueStatement' | 'JsxExpression' | 'JsxText' | 'AsExpression' | 'TypeAssertionExpression' | 'NonNullExpression' | 'AnyKeyword' | 'UnknownKeyword' | 'TypeReference', number>
+  SyntaxKind: Record<'Identifier' | 'PrivateIdentifier' | 'ThisKeyword' | 'LabeledStatement' | 'BreakStatement' | 'ContinueStatement' | 'JsxExpression' | 'JsxText' | 'AsExpression' | 'TypeAssertionExpression' | 'NonNullExpression' | 'AnyKeyword' | 'UnknownKeyword' | 'TypeReference' | 'CatchClause', number>
   NodeFlags: { Reparsed: number }
 }
 
@@ -84,7 +86,7 @@ interface ScannerModule {
   forEachTrailingCommentRange: ForEachCommentRange
 }
 
-const unsupportedOptions = ['enableCache', 'ignoreCatch', 'ignoreUnreadAnys', 'reportSemanticError', 'oldProgram', 'processAny', 'debug'] as const
+const unsupportedOptions = ['enableCache', 'ignoreUnreadAnys', 'reportSemanticError', 'oldProgram', 'processAny', 'debug'] as const
 
 const unusedIgnoreText = 'Unused ignore line directive(no problems reported on that line)'
 
@@ -199,6 +201,15 @@ or set "runExternalCode": true under "typeCoverage" in package.json, for a proje
           return
         }
         order++
+        // Skips the block and the caught name. The names in `catch ({ message })` still count, as on TypeScript 6
+        if (lintOptions.ignoreCatch && node.kind === SyntaxKind.CatchClause) {
+          node.variableDeclaration?.forEachChild((child) => {
+            if (child.kind !== SyntaxKind.Identifier) {
+              visit(child)
+            }
+          })
+          return
+        }
         if (strict) {
           const kind = assertionKind(node.kind)
           if (kind !== undefined && !ignoredAssertionKind(kind)) {
