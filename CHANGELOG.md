@@ -1,5 +1,11 @@
 # Change Log
 
+## [2.32.0](https://github.com/plantain-00/type-coverage/compare/v2.31.3...v2.32.0) (2026-12-29)
+  
+* feat: support ignoreCatch on the TypeScript 7.1 engine ([6dff298](https://github.com/plantain-00/type-coverage/commit/6dff298d5cadfcd9705852d0ae2b98f8e66000f4))
+* feat: run content mappers on the TypeScript 7.1 engine ([1d4f6d7](https://github.com/plantain-00/type-coverage/commit/1d4f6d702b6d05343dee87b78390f98007e02668))
+* chore: update typescript 7 ([765c13b](https://github.com/plantain-00/type-coverage/commit/765c13b6ffd81aaaa1268d192f0290d5714d5b22))
+
 ## [2.31.3](https://github.com/plantain-00/type-coverage/compare/v2.31.2...v2.31.3) (2026-12-12)
   
 * fix: ci failure ([84bbc58](https://github.com/plantain-00/type-coverage/commit/84bbc589aa712331fd26c3772bc05e8268739833))
